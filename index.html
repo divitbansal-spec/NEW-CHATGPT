@@ -179,7 +179,11 @@
     <aside id="sidebar" class="flex flex-col w-64 h-full bg-gray-800 shadow-lg z-20 absolute sm:relative sm:translate-x-0 -translate-x-full">
         <!-- Sidebar Header -->
         <div class="flex items-center justify-between p-4 border-b border-gray-700">
-            <h1 id="app-title" class="text-xl font-bold text-white">ChatGPT</h1>
+            <!-- v1.25 Change: Added version number -->
+            <div class="flex items-baseline gap-2">
+                <h1 id="app-title" class="text-xl font-bold text-white">ChatGPT</h1>
+                <span id="app-version" class="text-xs text-gray-400 font-medium">v 1.25</span>
+            </div>
             <button id="close-sidebar-btn" class="sm:hidden text-gray-400 hover:text-white">
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-6 h-6">
                   <path fill-rule="evenodd" d="M5.47 5.47a.75.75 0 0 1 1.06 0L12 10.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L13.06 12l5.47 5.47a.75.75 0 1 1-1.06 1.06L12 13.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L10.94 12 5.47 6.53a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
@@ -221,9 +225,12 @@
             <ul id="chat-history-list" class="space-y-1">
                 <!-- Chat history items will be dynamically inserted here -->
                 <!-- Example:
-                <li class="rounded-lg">
-                    <button class="w-full text-left p-2 hover:bg-gray-700 rounded-lg text-gray-200 truncate">
+                <li class="rounded-lg group flex items-center justify-between">
+                    <button class="flex-grow text-left p-2 rounded-lg text-gray-200 truncate hover:bg-gray-700">
                         History Item Title
+                    </button>
+                    <button class="flex-shrink-0 p-2 text-gray-500 hover:text-red-400 opacity-0 group-hover:opacity-100">
+                        <svg (delete icon)></svg>
                     </button>
                 </li>
                 -->
@@ -504,6 +511,22 @@
             </div>
         </div>
     </div>
+    
+    <!-- 
+      ==================================================
+      v1.25 Change: Confirmation Modal (for delete)
+      ==================================================
+    -->
+    <div id="confirm-modal" class="hidden fixed inset-0 z-[60] flex items-center justify-center modal-overlay">
+        <div class="bg-gray-800 text-white rounded-lg shadow-xl p-6 w-full max-w-sm border border-gray-700 m-4">
+            <h3 id="confirm-modal-title" class="text-lg font-bold mb-4">Are you sure?</h3>
+            <p id="confirm-modal-text" class="text-gray-300 mb-6">This action cannot be undone.</p>
+            <div class="flex justify-end gap-4">
+                <button id="confirm-modal-cancel" class="py-2 px-4 rounded-lg bg-gray-600 hover:bg-gray-500 transition-colors">Cancel</button>
+                <button id="confirm-modal-confirm" class="py-2 px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white transition-colors">Delete</button>
+            </div>
+        </div>
+    </div>
 
 
     <script>
@@ -539,6 +562,13 @@
         const modeToggleCodex = document.getElementById('mode-toggle-codex');
         const appTitle = document.getElementById('app-title');
 
+        // v1.25 Change: Confirmation Modal Elements
+        const confirmModal = document.getElementById('confirm-modal');
+        const confirmModalTitle = document.getElementById('confirm-modal-title');
+        const confirmModalText = document.getElementById('confirm-modal-text');
+        const confirmModalCancel = document.getElementById('confirm-modal-cancel');
+        const confirmModalConfirm = document.getElementById('confirm-modal-confirm');
+
         // --- API Configuration ---
         const apiKey = "AIzaSyDkT8kVvVZalxTh_Fav-0gyxh9_o4Zz-J4"; 
         const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
@@ -554,6 +584,9 @@
             messageCounts: {},
             usedCodes: []
         };
+        
+        // v1.25 Change: Store callback for confirm modal
+        let onConfirmCallback = null;
 
         // --- Utility Functions ---
 
@@ -856,11 +889,13 @@
             }
             
             chats.forEach(chat => {
+                // v1.25 Change: Modified to include delete button
                 const li = document.createElement('li');
-                li.className = 'rounded-lg';
+                li.className = 'rounded-lg group flex items-center justify-between'; // Add 'group'
                 
+                // Main chat load button
                 const button = document.createElement('button');
-                button.className = `w-full text-left p-2 rounded-lg text-gray-200 truncate ${chat.id === currentId ? 'bg-gray-700 font-semibold' : 'hover:bg-gray-700'}`;
+                button.className = `flex-grow text-left p-2 rounded-lg text-gray-200 truncate ${chat.id === currentId ? 'bg-gray-700 font-semibold' : 'hover:bg-gray-700'}`;
                 button.textContent = chat.title;
                 button.dataset.chatId = chat.id;
                 
@@ -868,7 +903,26 @@
                     loadChat(chat.id);
                 });
                 
+                // Delete button
+                const deleteBtn = document.createElement('button');
+                deleteBtn.className = 'flex-shrink-0 p-2 text-gray-500 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity'; // Hidden by default
+                deleteBtn.dataset.chatId = chat.id;
+                deleteBtn.dataset.chatTitle = chat.title;
+                deleteBtn.innerHTML = `
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-5 h-5">
+                      <path fill-rule="evenodd" d="M8.75 1A2.75 2.75 0 0 0 6 3.75v.443c-1.15.201-2.14.7-2.84 1.414C2.39 6.32 2 7.11 2 8v.289c0 .43.16.84.44 1.158l1.11 1.291c.21.24.46.45.73.61a6.5 6.5 0 0 0 7.44 0c.27-.16.52-.37.73-.61l1.11-1.29c.28-.319.44-.729.44-1.158V8c0-.89-.39-1.68-.97-2.393C16.14 4.89 15.15 4.39 14 4.193V3.75A2.75 2.75 0 0 0 11.25 1h-2.5ZM7.5 3.75c0-.69.56-1.25 1.25-1.25h2.5c.69 0 1.25.56 1.25 1.25v.41C12.18 4.2 11.84 4.25 11.5 4.25h-3c-.34 0-.68-.05-1-.09V3.75Z" clip-rule="evenodd" />
+                      <path d="M4.177 9.842C4.06 9.71 4 9.55 4 9.388V8c0-.85.34-1.6.89-2.2C5.46 5.22 6.18 4.82 7 4.66V15.5h6V4.66c.82.16 1.54.56 2.11 1.14.55.6.89 1.35.89 2.2v1.388c0 .16-.06.32-.177.452l-1.11 1.29c-.21.24-.46.45-.73.61a6.5 6.5 0 0 1-7.44 0c-.27-.16-.52-.37-.73-.61l-1.11-1.29Z" />
+                    </svg>
+                `;
+                deleteBtn.addEventListener('click', (e) => {
+                    e.stopPropagation(); // Don't trigger loadChat
+                    const chatId = e.currentTarget.dataset.chatId;
+                    const chatTitle = e.currentTarget.dataset.chatTitle;
+                    showDeleteConfirmation(chatId, chatTitle);
+                });
+
                 li.appendChild(button);
+                li.appendChild(deleteBtn);
                 chatHistoryList.appendChild(li);
             });
         }
@@ -935,6 +989,63 @@
             currentPlanSidebarEl.textContent = `Plan: ${planName}`;
             modalCurrentPlanEl.textContent = planName;
         }
+
+        // --- v1.25 Change: New Functions for Delete Confirmation ---
+
+        /**
+         * Shows the delete confirmation modal.
+         */
+        function showDeleteConfirmation(chatId, chatTitle) {
+            confirmModalTitle.textContent = `Delete "${chatTitle}"?`;
+            confirmModalText.textContent = `Are you sure you want to delete this chat? This action cannot be undone.`;
+            
+            onConfirmCallback = () => {
+                deleteChat(chatId);
+                hideConfirmationModal();
+            };
+            
+            confirmModal.classList.remove('hidden');
+        }
+
+        /**
+         * Hides the confirmation modal.
+         */
+        function hideConfirmationModal() {
+            confirmModal.classList.add('hidden');
+            onConfirmCallback = null;
+        }
+        
+        /**
+         * Deletes a chat from the current mode's state.
+         */
+        function deleteChat(chatId) {
+            let chats = (appState.mode === 'chat') ? appState.chats : appState.codexChats;
+            let currentId = (appState.mode === 'chat') ? appState.currentChatId : appState.currentCodexChatId;
+            
+            // Filter out the chat
+            const newChats = chats.filter(chat => chat.id !== chatId);
+            
+            if (appState.mode === 'chat') {
+                appState.chats = newChats;
+            } else {
+                appState.codexChats = newChats;
+            }
+            
+            // Check if we deleted the *current* chat
+            if (currentId === chatId) {
+                if (appState.mode === 'chat') {
+                    appState.currentChatId = null;
+                } else {
+                    appState.currentCodexChatId = null;
+                }
+                renderChat(null); // Load welcome screen
+            }
+            
+            renderSidebar();
+            saveAppState();
+        }
+
+        // --- End of v1.25 Functions ---
 
         /**
          * Handles starting a new chat in the current mode.
@@ -1473,7 +1584,7 @@
          * Handles the secret keydown combination (Ctrl + Shift + A) to reveal the admin tab.
          */
         function handleSecretKeydown(e) {
-            // Check for Ctrl + Shift + Z
+            // Check for Ctrl + Shift + A
             if (e.ctrlKey && e.shiftKey && e.key === 'Z') {
                 e.preventDefault();
                 const adminTab = document.getElementById('admin-tab-btn');
@@ -1570,9 +1681,16 @@
             document.addEventListener('keydown', handleSecretKeydown);
             document.getElementById('admin-password-submit').addEventListener('click', handleAdminPassword);
             document.getElementById('admin-generate-btn').addEventListener('click', handleGenerateCode);
+
+            // v1.25 Change: Confirmation Modal Listeners
+            confirmModalCancel.addEventListener('click', hideConfirmationModal);
+            confirmModalConfirm.addEventListener('click', () => {
+                if (onConfirmCallback) {
+                    onConfirmCallback();
+                }
+            });
         });
 
     </script>
 </body>
-
 </html>
